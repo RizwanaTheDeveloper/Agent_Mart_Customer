@@ -2,7 +2,7 @@ services:
   - type: web
     name: agentmart-seller
     runtime: node
-    repo: https://github.com/RizwanaTheDeveloper/Agent_Mart_Customer
+    repo: https://github.com/kavyasri-allam/Agentmart
     region: oregon
     plan: free
     buildCommand: cd frontend/seller && npm ci --include=dev && npm run build:render
