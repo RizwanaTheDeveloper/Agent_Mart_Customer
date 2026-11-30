@@ -1,0 +1,25 @@
+services:
+  - type: web
+    name: agentmart-seller
+    runtime: node
+    repo: https://github.com/RizwanaTheDeveloper/Agent_Mart_Customer
+    region: oregon
+    plan: free
+    buildCommand: cd frontend/seller && npm ci --include=dev && npm run build:render
+    startCommand: cd frontend/seller && npm run start:render
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: "24"
+      - key: NODE_ENV
+        value: production
+      - key: AGENTMART_RUNTIME
+        value: render
+      - key: AUTH_API_URL
+        value: https://agent-mart-customer1.onrender.com/api/v1
+      - key: DATABASE_URL
+        sync: false
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: DOCUMENT_KEY
+        generateValue: true
