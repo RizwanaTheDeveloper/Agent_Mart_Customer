@@ -26,14 +26,14 @@ export default function PropertyMap({properties,onOpen,onEdit,canEdit}:{properti
     let dead=false;
     loadLeaflet().then(L=>{
       if(dead||!box.current)return;
-      if(!map.current){map.current=L.map(box.current,{scrollWheelZoom:false}).setView([16.5,80.6],9);L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap contributors'}).addTo(map.current);layer.current=L.layerGroup().addTo(map.current)}
+      if(!map.current){map.current=L.map(box.current,{scrollWheelZoom:false}).setView([16.5,80.6],9);const street=L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap contributors'}),satellite=L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',{maxZoom:19,attribution:'Imagery © Esri, Maxar, Earthstar Geographics'});street.addTo(map.current);L.control.layers({'Street':street,'Satellite':satellite},undefined,{position:'topright',collapsed:false}).addTo(map.current);layer.current=L.layerGroup().addTo(map.current)}
       layer.current.clearLayers();
       const pts:any[]=[];
       pins.forEach(p=>{
         const ll=[Number(p.lat),Number(p.lon)];pts.push(ll);
         const icon=L.divIcon({className:'',html:`<span class="map-pin ${p.published?'live':''}"></span>`,iconSize:[22,22],iconAnchor:[11,11]});
         const m=L.marker(ll,{icon,title:p.title}).addTo(layer.current);
-        m.on('click',()=>onOpen(p));
+        m.on('click',()=>window.open(`https://www.google.com/maps/place/${ll[0]},${ll[1]}/@${ll[0]},${ll[1]},18z`,'_blank','noopener,noreferrer'));
       });
       if(pts.length)map.current.fitBounds(pts,{padding:[40,40],maxZoom:pts.length>1?15:13});
       setTimeout(()=>map.current&&map.current.invalidateSize(),50);

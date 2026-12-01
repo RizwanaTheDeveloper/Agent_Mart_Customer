@@ -6,7 +6,7 @@ import { hash, verify, Algorithm } from '@node-rs/argon2';
 import { createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import type { AuthPrincipal, AuthTokens, PublicUser } from '../../common/interfaces/auth.interface.js';
-import type { RegisterDto, LoginDto } from './dto/auth.dto.js';
+import type { RegisterDto, LoginDto, GoogleLoginDto } from './dto/auth.dto.js';
 import { refreshPattern, uuidPattern } from '../../common/constants/auth.constants.js';
 
 const publicUser = { id: true, email: true, name: true, role: true } as const;
@@ -58,21 +58,21 @@ export class AuthService {
     const passwordHash = await hash(input.password, passwordOptions);
     try {
       const result = await db.$transaction(async tx => {
-        const user = await tx.user.create({ data: { email: input.email.trim().toLowerCase(), name: input.name.trim(), passwordHash, role: input.role || AccountRole.BUYER }, select: publicUser });
+        const user = await tx.user.create({ data: { email: input.email.trim().toLowerCase(), phone: input.phone || null, name: input.name.trim(), passwordHash, role: input.role || AccountRole.BUYER }, select: publicUser });
         const session = this.newSession(user.id);
         await tx.refreshSession.create({ data: session.record });
         return { user, session };
       });
       return this.issue(result.user, result.session.record.id, result.session.token, result.session.record.expiresAt);
     } catch (error) {
-      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') throw new ConflictException('An account with this email already exists.');
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') throw new ConflictException(String(error.meta?.target).includes('phone') ? 'An account with this mobile number already exists.' : 'An account with this email already exists.');
       throw error;
     }
   }
 
   async login(input: LoginDto): Promise<AuthTokens> {
     const db = this.database();
-    const user = await db.user.findUnique({ where: { email: input.email.trim().toLowerCase() } });
+    const user = await db.user.findUnique({ where: input.email ? { email: input.email.trim().toLowerCase() } : { phone: input.phone! } });
     let valid = false;
     try { valid = await verify(user?.passwordHash || await this.dummyHash, input.password); } catch { /* Malformed stored hashes cannot authenticate. */ }
     if (!user || !valid) throw new UnauthorizedException('Email or password is incorrect.');
@@ -82,6 +82,36 @@ export class AuthService {
     const session = this.newSession(user.id);
     await db.refreshSession.create({ data: session.record });
     return this.issue({ id: user.id, email: user.email, name: user.name, role: user.role }, session.record.id, session.token, session.record.expiresAt);
+  }
+
+  // Sign in with Google: the ID token is verified by Google, must be issued to one of our client IDs, and its email must be verified.
+  async google(input: GoogleLoginDto): Promise<AuthTokens> {
+    const db = this.database();
+    const allowed = (process.env.GOOGLE_CLIENT_IDS || '').split(',').map(id => id.trim()).filter(Boolean);
+    if (!allowed.length) throw new ServiceUnavailableException('Google sign-in is not set up yet.');
+    let claims: { aud?: string; iss?: string; email?: string; email_verified?: string | boolean; name?: string; exp?: string };
+    try {
+      const response = await fetch(`https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(input.idToken)}`, { signal: AbortSignal.timeout(8000) });
+      if (!response.ok) throw new Error('rejected');
+      claims = await response.json() as typeof claims;
+    } catch { throw new UnauthorizedException('Google sign-in could not be verified. Try again.'); }
+    const verified = claims.email_verified === true || claims.email_verified === 'true';
+    if (!claims.aud || !allowed.includes(claims.aud) || !['accounts.google.com', 'https://accounts.google.com'].includes(claims.iss || '') || !claims.email || !verified || Number(claims.exp) * 1000 <= Date.now()) {
+      throw new UnauthorizedException('Google sign-in could not be verified. Try again.');
+    }
+    const email = claims.email.trim().toLowerCase();
+    let user = await db.user.findUnique({ where: { email }, select: publicUser });
+    if (user && input.role && user.role !== input.role) {
+      throw new ForbiddenException(`This is a ${user.role === AccountRole.BUYER ? 'Buyer' : 'Seller'} account. Use ${user.role === AccountRole.BUYER ? 'Buyer' : 'Seller'} login.`);
+    }
+    if (!user) {
+      // New Google accounts get a random password nobody knows, so they can only sign in with Google (or after a reset).
+      const passwordHash = await hash(randomBytes(32).toString('base64url'), passwordOptions);
+      user = await db.user.create({ data: { email, name: (claims.name || email.split('@')[0]).trim().slice(0, 100), passwordHash, role: input.role || AccountRole.BUYER }, select: publicUser });
+    }
+    const session = this.newSession(user.id);
+    await db.refreshSession.create({ data: session.record });
+    return this.issue(user, session.record.id, session.token, session.record.expiresAt);
   }
 
   async refresh(token: string | undefined): Promise<AuthTokens> {

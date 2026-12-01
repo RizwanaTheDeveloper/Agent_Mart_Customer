@@ -6,7 +6,7 @@ import type { CookieOptions, Request, Response } from 'express';
 import type { AuthenticatedRequest, AuthTokens } from '../../common/interfaces/auth.interface.js';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard.js';
 import { AuthService } from './auth.service.js';
-import { CurrentUserResponseDto, LoginDto, LogoutResponseDto, RefreshDto, RegisterDto, SessionResponseDto } from './dto/auth.dto.js';
+import { CurrentUserResponseDto, GoogleLoginDto, LoginDto, LogoutResponseDto, RefreshDto, RegisterDto, SessionResponseDto } from './dto/auth.dto.js';
 
 const cookieName = 'agentmart_refresh';
 
@@ -44,6 +44,15 @@ export class AuthController {
   @ApiOkResponse({ type: SessionResponseDto })
   async login(@Body() input: LoginDto, @Headers('x-auth-client') client: string | undefined, @Res({ passthrough: true }) response: Response) {
     return this.output(await this.auth.login(input), client, response);
+  }
+
+  @Post('google')
+  @HttpCode(200)
+  @Throttle({ default: { limit: 10, ttl: 60000 } })
+  @ApiOperation({ summary: 'Sign in or sign up with a Google ID token' })
+  @ApiOkResponse({ type: SessionResponseDto })
+  async google(@Body() input: GoogleLoginDto, @Headers('x-auth-client') client: string | undefined, @Res({ passthrough: true }) response: Response) {
+    return this.output(await this.auth.google(input), client, response);
   }
 
   @Post('refresh')

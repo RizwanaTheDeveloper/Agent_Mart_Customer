@@ -1,15 +1,27 @@
 import { Transform } from 'class-transformer';
-import { IsEmail, IsEnum, IsOptional, IsString, MaxLength, MinLength, Matches } from 'class-validator';
+import { IsEmail, IsEnum, IsOptional, IsString, MaxLength, MinLength, Matches, ValidateIf } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { AccountRole } from '@prisma/client';
 import { refreshPattern } from '../../../common/constants/auth.constants.js';
 
+const lowerTrim = ({ value }: { value: unknown }) => typeof value === 'string' ? value.trim().toLowerCase() : value;
+// Mobile numbers are stored as digits only (no +, spaces or dashes), so any way of typing one matches.
+const phoneDigits = ({ value }: { value: unknown }) => typeof value === 'string' ? value.replace(/[\s\-().+]/g, '') : value;
+const phonePattern = /^[0-9]{10,15}$/;
+
 export class LoginDto {
-  @ApiProperty({ example: 'buyer@example.com' })
-  @Transform(({ value }: { value: unknown }) => typeof value === 'string' ? value.trim().toLowerCase() : value)
+  @ApiPropertyOptional({ example: 'buyer@example.com', description: 'Email address. Send this or phone.' })
+  @Transform(lowerTrim)
+  @ValidateIf((input: LoginDto) => !input.phone)
   @IsEmail()
   @MaxLength(254)
-  email!: string;
+  email?: string;
+
+  @ApiPropertyOptional({ example: '9876543210', description: 'Mobile number (10–15 digits). Send this or email.' })
+  @Transform(phoneDigits)
+  @ValidateIf((input: LoginDto) => !input.email)
+  @Matches(phonePattern, { message: 'phone must be a valid mobile number' })
+  phone?: string;
 
   @ApiProperty({ minLength: 1, maxLength: 128, format: 'password' })
   @IsString()
@@ -23,7 +35,7 @@ export class LoginDto {
   role?: AccountRole;
 }
 
-export class RegisterDto extends LoginDto {
+export class RegisterDto {
   @ApiProperty({ minLength: 1, maxLength: 100 })
   @Transform(({ value }: { value: unknown }) => typeof value === 'string' ? value.trim() : value)
   @IsString()
@@ -31,12 +43,28 @@ export class RegisterDto extends LoginDto {
   @MaxLength(100)
   name!: string;
 
+  @ApiProperty({ example: 'buyer@example.com' })
+  @Transform(lowerTrim)
+  @IsEmail()
+  @MaxLength(254)
+  email!: string;
+
+  @ApiPropertyOptional({ example: '9876543210', description: 'Optional mobile number (10–15 digits) that can also be used to sign in.' })
+  @Transform(phoneDigits)
+  @IsOptional()
+  @Matches(phonePattern, { message: 'phone must be a valid mobile number' })
+  phone?: string;
+
   @ApiProperty({ minLength: 12, maxLength: 128, format: 'password' })
   @IsString()
   @MinLength(12)
   @MaxLength(128)
-  declare password: string;
+  password!: string;
 
+  @ApiPropertyOptional({ enum: AccountRole })
+  @IsOptional()
+  @IsEnum(AccountRole)
+  role?: AccountRole;
 }
 
 export class RefreshDto {
@@ -68,4 +96,14 @@ export class CurrentUserResponseDto {
 
 export class LogoutResponseDto {
   @ApiProperty({ enum: [true] }) ok!: boolean;
+}
+
+export class GoogleLoginDto {
+  @ApiProperty({ description: 'Google ID token from Sign in with Google.' })
+  @IsString() @MinLength(20) @MaxLength(4096)
+  idToken!: string;
+
+  @ApiPropertyOptional({ enum: AccountRole, description: 'Account type for a new account, or the tab used to sign in.' })
+  @IsOptional() @IsEnum(AccountRole)
+  role?: AccountRole;
 }
