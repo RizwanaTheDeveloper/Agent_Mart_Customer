@@ -1,0 +1,72 @@
+import * as Google from 'expo-auth-session/providers/google';
+import * as WebBrowser from 'expo-web-browser';
+import { createElement, useEffect, useState } from 'react';
+import { Platform, Pressable, StyleSheet } from 'react-native';
+import Svg, { Path } from 'react-native-svg';
+import { AppText as Text } from '../AppText';
+import { useAuth } from './AuthProvider';
+import type { AccountUser } from './client';
+
+WebBrowser.maybeCompleteAuthSession();
+
+// Google's multicolour "G" mark. Paths are Google's brand artwork.
+const paths = [
+  ['#FFC107', 'M43.611 20.083H42V20H24v8h11.303c-1.649 4.657-6.08 8-11.303 8-6.627 0-12-5.373-12-12s5.373-12 12-12c3.059 0 5.842 1.154 7.961 3.039l5.657-5.657C34.046 6.053 29.268 4 24 4 12.955 4 4 12.955 4 24s8.955 20 20 20 20-8.955 20-20c0-1.341-.138-2.65-.389-3.917z'],
+  ['#FF3D00', 'M6.306 14.691l6.571 4.819C14.655 15.108 18.961 12 24 12c3.059 0 5.842 1.154 7.961 3.039l5.657-5.657C34.046 6.053 29.268 4 24 4 16.318 4 9.656 8.337 6.306 14.691z'],
+  ['#4CAF50', 'M24 44c5.166 0 9.86-1.977 13.409-5.192l-6.19-5.238C29.211 35.091 26.715 36 24 36c-5.202 0-9.619-3.317-11.283-7.946l-6.522 5.025C9.505 39.556 16.227 44 24 44z'],
+  ['#1976D2', 'M43.611 20.083H42V20H24v8h11.303c-.792 2.237-2.231 4.166-4.087 5.571.001-.001.002-.001.003-.002l6.19 5.238C36.971 39.205 44 34 44 24c0-1.341-.138-2.65-.389-3.917z'],
+] as const;
+
+function GoogleLogo({ size = 20 }: { size?: number }) {
+  // The browser draws a plain <svg>; phones use react-native-svg.
+  if (Platform.OS === 'web') return createElement('svg', { width: size, height: size, viewBox: '0 0 48 48', 'aria-hidden': true, style: { flexShrink: 0 } }, ...paths.map(([fill, d]) => createElement('path', { key: fill, fill, d })));
+  return <Svg width={size} height={size} viewBox="0 0 48 48">{paths.map(([fill, d]) => <Path key={fill} fill={fill} d={d} />)}</Svg>;
+}
+
+const webClientId = process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID?.trim() || undefined;
+const androidClientId = process.env.EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID?.trim() || undefined;
+const iosClientId = process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID?.trim() || undefined;
+// The button only appears once at least one Google client ID is configured for the app build.
+// Each platform needs its own client ID, so the button shows only where one exists.
+export const googleConfigured = Platform.OS === 'android' ? !!androidClientId : Platform.OS === 'ios' ? !!iosClientId : !!webClientId;
+
+function LiveGoogleButton({ role, disabled, onError, onDone }: { role: AccountUser['role']; disabled: boolean; onError: (message: string) => void; onDone: (user: AccountUser) => void }) {
+  const auth = useAuth();
+  const [busy, setBusy] = useState(false);
+  const [request, response, prompt] = Google.useIdTokenAuthRequest({ webClientId, androidClientId, iosClientId, ...(Platform.OS === 'web' && typeof window !== 'undefined' ? { redirectUri: window.location.origin } : {}) });
+
+  useEffect(() => {
+    if (!response) return;
+    if (response.type === 'success') {
+      const idToken = response.params?.id_token || response.authentication?.idToken;
+      if (!idToken) { onError('Google did not return a sign-in token. Try again.'); setBusy(false); return; }
+      auth.google(idToken, role).then(session => onDone(session.user)).catch(e => onError((e as Error).message)).finally(() => setBusy(false));
+    } else {
+      if (response.type === 'error') onError('Google sign-in failed. Try again.');
+      setBusy(false);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [response]);
+
+  return <Pressable accessibilityRole="button" accessibilityLabel="Continue with Google" accessibilityState={{ disabled: disabled || busy || !request }} disabled={disabled || busy || !request} onPress={() => { onError(''); setBusy(true); void prompt().catch(() => { setBusy(false); onError('Google sign-in could not start.'); }); }} style={[s.button, (disabled || busy || !request) && s.disabled]}>
+    <GoogleLogo />
+    <Text style={s.text}>{busy ? 'Please wait…' : 'Continue with Google'}</Text>
+  </Pressable>;
+}
+
+type Props = { role: AccountUser['role']; disabled: boolean; onError: (message: string) => void; onDone: (user: AccountUser) => void };
+
+// Always shown. Where no Google client ID is set for this platform, it explains instead of failing.
+export function GoogleButton(props: Props) {
+  if (googleConfigured) return <LiveGoogleButton {...props} />;
+  return <Pressable accessibilityRole="button" accessibilityLabel="Continue with Google" onPress={() => props.onError('Google sign-in is not set up yet. Use your email or mobile number.')} style={s.button}>
+    <GoogleLogo />
+    <Text style={s.text}>Continue with Google</Text>
+  </Pressable>;
+}
+
+const s = StyleSheet.create({
+  button: { minHeight: 54, borderRadius: 10, borderWidth: 1, borderColor: '#D5DDEC', backgroundColor: 'white', flexDirection: 'row', gap: 10, alignItems: 'center', justifyContent: 'center' },
+  text: { color: '#1F2937', fontSize: 17, fontWeight: '700' },
+  disabled: { opacity: 0.5 },
+});
