@@ -70,7 +70,7 @@ export function createToolsBridge(reply: Reply, onError: (message: string) => vo
     try {
       if (message.type === 'published') {
         // Only listings the sellers have published (Available + Published) reach the Buyer map.
-        const listings = (await publishedListings()).map(p => ({ id: p.id, title: p.title, type: p.type, price: p.price, city: p.city, village: p.locality, lat: p.latitude, lon: p.longitude }));
+        const listings = (await publishedListings()).map(p => ({ id: p.id, title: p.title, type: p.type, purpose: p.purpose, price: p.price, area: p.area, unit: p.unit, city: p.city, village: p.locality, district: p.district, mandal: p.mandal, facing: p.facing, bedrooms: p.bedrooms, road: p.road, survey: p.survey, plotCode: p.plotCode, description: p.description, photo: p.photo, insights: p.insights, lat: p.latitude, lon: p.longitude }));
         if (!disposed) reply(d.id, { listings });
         return;
       }

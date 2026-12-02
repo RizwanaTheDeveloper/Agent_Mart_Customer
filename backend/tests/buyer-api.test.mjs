@@ -6,11 +6,22 @@ import { Miniflare } from 'miniflare';
 import ts from 'typescript';
 
 const root = new URL('../', import.meta.url);
-const source = ['src/lib/access.ts', 'src/lib/constants.ts', '../frontend/shared/property-fields.ts', 'src/routes/buyer.ts', 'src/routes/workspace.ts', 'src/routes/research.ts'].map(file => readFileSync(new URL(file, root), 'utf8').replace(/^import .*\r?\n/gm, '')).join('\n');
+const source = ['src/lib/access.ts', 'src/lib/constants.ts', '../frontend/shared/property-fields.ts', '../frontend/shared/landmarks.ts', 'src/lib/landmarks-server.ts', 'src/routes/buyer.ts', 'src/routes/workspace.ts', 'src/routes/research.ts'].map(file => readFileSync(new URL(file, root), 'utf8').replace(/^import .*\r?\n/gm, '')).join('\n');
 const script = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } }).outputText + '\nexport default {fetch(request,env){const path=new URL(request.url).pathname;if(path==="/api/workspace"){const auth=async()=>request.headers.get("x-test-seller")?{userId:request.headers.get("x-test-seller"),email:"seller@example.test",displayName:"Test Seller"}:null;const handlers=createWorkspaceHandler(env,auth);return handlers[request.method](request);}if(path==="/api/research")return createResearchHandler(async()=>null)(request);return createBuyerHandler(env.DB)(request)}};';
 const persist = fileURLToPath(new URL(`outputs/buyer-tests-${crypto.randomUUID()}/`, root));
 mkdirSync(persist, { recursive: true });
-const options = { modules: true, script, compatibilityDate: '2026-05-15', d1Databases: { DB: 'buyer-test-db' }, d1Persist: persist };
+// Stand-ins for the free public map services, so the tests never touch the internet.
+const upstream = { mode: 'ok', calls: [] };
+const overpassAnswer = { elements: [{ type: 'node', id: 1, lat: 16.5201, lon: 80.4601, tags: { amenity: 'school', name: 'Test school' } }, { type: 'node', id: 2, lat: 16.525, lon: 80.465, tags: { amenity: 'hospital', name: 'Test hospital' } }] };
+const mapDataAnswer = '<?xml version="1.0"?><osm version="0.6"><node id="900" lat="16.5205" lon="80.4605"><tag k="amenity" v="hospital"/><tag k="name" v="Mapped hospital"/></node></osm>';
+const outbound = async request => {
+  const url = new URL(request.url);
+  upstream.calls.push(url.hostname);
+  if (upstream.mode === 'all-down' || (upstream.mode === 'overpass-down' && url.hostname !== 'api.openstreetmap.org')) return new Response('unavailable', { status: 503 });
+  if (url.hostname === 'api.openstreetmap.org') return new Response(mapDataAnswer, { headers: { 'Content-Type': 'application/xml' } });
+  return Response.json(upstream.mode === 'empty' ? { elements: [] } : overpassAnswer);
+};
+const options = { modules: true, script, compatibilityDate: '2026-05-15', d1Databases: { DB: 'buyer-test-db' }, d1Persist: persist, outboundService: outbound };
 let mf, db, account, second;
 async function call(path, { method = 'GET', token, body, headers = {} } = {}) {
   const response = await mf.dispatchFetch(`http://localhost:5173/api/buyer/${path}`, { method,
@@ -100,6 +111,72 @@ test('enquiries arrive in the correct seller workspace without exposing private 
 test('enquiries reject unavailable properties and invalid messages', async () => {
   for (const id of ['private-one', 'sold-one', 'missing', 'private-document']) assert.equal((await call('enquiries', { method: 'POST', token: account.token, body: { propertyId: id, message: 'Question', requestId: id } })).status, 404);
   assert.equal((await call('enquiries', { method: 'POST', token: account.token, body: { propertyId: 'public-one', message: ' ', requestId: 'empty' } })).status, 400);
+});
+const mirrors = 5; // every Overpass mirror is asked at once, so one search = 5 requests
+const lm = (id, radius) => call(`landmarks?id=${id}&radius=${radius}`);
+test('landmarks are fetched once, saved, and then served without asking the free map servers again', async () => {
+  upstream.mode = 'ok'; upstream.calls.length = 0;
+  const first = await lm('public-one', 1000);
+  assert.equal(first.status, 200); assert.equal(first.data.cached, false); assert.match(first.data.source, /overpass|mail.ru/);
+  assert.deepEqual(first.data.places.map(p => [p.name, p.category]), [['Test school', 'school'], ['Test hospital', 'hospital']]);
+  assert.equal(upstream.calls.length, mirrors);
+  const second = await lm('public-one', 1000);
+  assert.equal(second.data.cached, true); assert.deepEqual(second.data.places, first.data.places);
+  assert.equal(upstream.calls.length, mirrors, 'the second visitor causes no request to the free servers');
+  const saved = await db.prepare("SELECT workspace_id, kind FROM seller_records WHERE id='lm_public-one_1000'").first();
+  assert.deepEqual({ ...saved }, { workspace_id: 'seller-one', kind: 'landmarks' });
+  assert.deepEqual((await call('listings')).data.listings.map(p => p.id), ['public-one', 'public-two'], 'saved landmarks are not listings');
+  assert.equal((await lm('public-one', 3000)).data.cached, false, 'each distance is a separate search');
+  assert.equal(upstream.calls.length, mirrors * 2);
+});
+test('an old copy, or a moved pin, is fetched again', async () => {
+  upstream.mode = 'ok';
+  const row = await db.prepare("SELECT payload FROM seller_records WHERE id='lm_public-one_1000'").first();
+  await db.prepare("UPDATE seller_records SET payload=? WHERE id='lm_public-one_1000'").bind(JSON.stringify({ ...JSON.parse(row.payload), fetchedAt: new Date(Date.now() - 8 * 86400000).toISOString() })).run();
+  upstream.calls.length = 0;
+  assert.equal((await lm('public-one', 1000)).data.cached, false); assert.equal(upstream.calls.length, mirrors);
+  assert.equal((await lm('public-one', 1000)).data.cached, true);
+  await db.prepare("UPDATE seller_records SET payload=json_set(payload,'$.lat',16.53) WHERE id='public-one'").run();
+  assert.equal((await lm('public-one', 1000)).data.cached, false, 'the saved copy belongs to the old pin');
+  await db.prepare("UPDATE seller_records SET payload=json_set(payload,'$.lat',16.52) WHERE id='public-one'").run();
+});
+test('when Overpass is unreachable the OpenStreetMap map-data service answers instead', async () => {
+  upstream.mode = 'overpass-down'; upstream.calls.length = 0;
+  const result = await lm('public-one', 5000);
+  assert.equal(result.status, 200); assert.equal(result.data.source, 'api.openstreetmap.org');
+  assert.deepEqual(result.data.places.map(p => p.name), ['Mapped hospital']);
+  assert.equal(upstream.calls.filter(host => host.includes('overpass') || host.includes('mail.ru')).length, mirrors, 'all Overpass mirrors were tried');
+  assert.equal(upstream.calls.filter(host => host === 'api.openstreetmap.org').length, 4, 'a 5 km area is requested as four smaller boxes');
+});
+test('a search that fails everywhere reports an error, saves nothing, and is not repeated for two minutes', async () => {
+  await db.prepare("DELETE FROM seller_records WHERE id='lm_public-one_5000'").run();
+  upstream.mode = 'all-down'; upstream.calls.length = 0;
+  const failed = await lm('public-one', 5000);
+  assert.equal(failed.status, 502); assert.match(failed.data.error, /not answering/);
+  assert.equal(await db.prepare("SELECT id FROM seller_records WHERE id='lm_public-one_5000'").first(), null);
+  const calls = upstream.calls.length; assert.ok(calls > 0);
+  const again = await lm('public-one', 5000);
+  assert.equal(again.status, 503); assert.equal(upstream.calls.length, calls, 'no new requests during the pause');
+  upstream.mode = 'ok';
+});
+test('only published listings with a confirmed pin can be searched, at one of the offered distances', async () => {
+  upstream.calls.length = 0;
+  for (const id of ['private-one', 'sold-one', 'missing', 'private-document', 'public-two']) assert.equal((await lm(id, 1000)).status, 404, id);
+  for (const radius of [2000, 0, 'x']) assert.equal((await lm('public-one', radius)).status, 400, String(radius));
+  assert.equal((await lm('bad%20id', 1000)).status, 400);
+  assert.equal(upstream.calls.length, 0, 'rejected requests never reach the free servers');
+});
+test('saved landmarks stay out of the seller workspace data', async () => {
+  await db.batch([
+    db.prepare("INSERT OR IGNORE INTO seller_workspaces(id,name,created) VALUES('seller-one','Test workspace','2026-11-24T00:00:00Z')"),
+    db.prepare("INSERT OR IGNORE INTO seller_members(workspace_id,user_id,email,name,role,active,joined) VALUES('seller-one','owner-one','owner@example.test','Owner One','owner',1,'2030-01-01T00:00:00Z')"),
+  ]);
+  const response = await mf.dispatchFetch('http://localhost:5173/api/workspace', { headers: { 'x-test-seller': 'owner-one' } });
+  const data = await response.json(); assert.equal(response.status, 200);
+  const kinds = new Set(data.records.map(r => r.kind));
+  assert.ok(kinds.has('property') && kinds.has('enquiry'), 'the seller still sees their own records');
+  assert.ok(!kinds.has('landmarks'), 'landmark copies are not part of the seller workspace');
+  assert.ok((await db.prepare("SELECT count(*) n FROM seller_records WHERE kind='landmarks'").first()).n > 0, 'and they do exist in the database');
 });
 test('origin checks and preflight allow the local Expo app and reject other websites', async () => {
   const allowed = await call('state', { token: account.token, headers: { Origin: 'http://localhost:8083' } });

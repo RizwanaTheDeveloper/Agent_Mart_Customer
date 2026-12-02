@@ -12,6 +12,8 @@ export default function WorkspaceSwitch() {
   const compact = width / Math.max(fontScale, 1) < 700;
   // On phones the Seller screen uses the full height; Seller Studio has its own profile menu and sign out.
   if (pathname === '/seller' && Platform.OS !== 'web') return null;
+  // The single login screen carries its own branding.
+  if (pathname === '/' || pathname === '/login') return null;
   return <SafeAreaView edges={['top', 'left', 'right']} style={styles.safe}>
     <View style={[styles.bar, home && styles.welcomeBar, compact && styles.compactBar]}>
       {home && <View style={styles.logo}><Ionicons name="business-outline" size={23} color="white" /></View>}

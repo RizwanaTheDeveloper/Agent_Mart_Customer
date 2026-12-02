@@ -1,10 +1,9 @@
 import { router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
-import { Linking, Pressable, ScrollView, StyleSheet, TextInput, View, useWindowDimensions } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, TextInput, View, useWindowDimensions } from 'react-native';
 import { AppText as Text } from '../AppText';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { colors } from '../theme';
-import { hostedSellerUrl } from '../seller/config';
 import { useBuyer } from '../state';
 import AuthScreen from '../auth/AuthScreen';
 

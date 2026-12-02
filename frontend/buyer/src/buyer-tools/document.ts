@@ -79,8 +79,19 @@ export function toolsDocument(storage: Record<string, string>, channel: string) 
       if(path.startsWith('/api/market/catalog')&&!Array.isArray(result?.properties))throw Error('The server returned an incompatible property catalogue.');
       if(path==='/api/buyer/dashboard'&&(!Array.isArray(result?.requests)||!Array.isArray(result?.saved)))throw Error('The server returned an incompatible Buyer dashboard.');
       return result;};
+    // Research and investment work on the properties sellers have published, never on built-in sample properties.
+    const showPublished=function(items){
+      publishedMap.clear();items.forEach(function(p){publishedMap.set(p.id,p)});
+      marketDemo.properties=items;marketDemo.saved=[];marketDemo.requests=[];Market.requests=[];Market.inventory=items;Market.catalog=items;Market.saved=[];state.listings=items;
+    };
+    const loadPublishedCatalog=function(){
+      request('published',{}).then(function(r){
+        showPublished((r.listings||[]).map(function(p){return {id:p.id,title:p.title,type:p.type,purpose:p.purpose||'Sale',price:p.price,area:p.area,unit:p.unit,village:p.village,city:p.city,district:p.district,mandal:p.mandal,facing:p.facing,bhk:p.bedrooms,road:p.road,survey:p.survey,plotCode:p.plotCode,description:p.description,photo:p.photo,lat:p.lat,lon:p.lon,status:'Available',published:true,version:1,views:0,insights:p.insights||{}}}));
+        render();
+      }).catch(function(e){toast('Could not load published properties. '+e.message)});
+    };
     const embeddedStart=startMarketDemo;
-    startMarketDemo=function(){embeddedStart('buyer')};
+    startMarketDemo=function(){embeddedStart('buyer');showPublished([]);render();loadPublishedCatalog()};
     const embeddedAbout=aboutPage;
     aboutPage=function(){embeddedAbout();const notice=document.querySelector('#app .notice');if(notice)notice.textContent='Buyer features from the supplied AgentMart Customer 4.5 APK. This workspace runs inside your current app; it does not reuse the APK signing identity. Keep a copy of important device-local records.';};
     const embeddedRender=render;
@@ -103,19 +114,23 @@ export function toolsDocument(storage: Record<string, string>, channel: string) 
     demoBar.after(menu);
     menu.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;menu.open=false;
       if(b.id==='toolsDemo')startMarketDemo('buyer');else toolsGo(b.dataset.route);});
-    const refreshMode=()=>{document.getElementById('toolsMode').textContent=Market.demo?'Sample workspace · changes stay on this device':Market.user?'Connected Buyer account':'Sign in or choose Buyer demo'};
-    const currentRender=render;render=function(){currentRender();refreshMode();send('history',{depth:stack.length})};refreshMode();
+    const refreshMode=()=>{document.getElementById('toolsMode').textContent=Market.demo?'Published properties · your notes stay on this device':Market.user?'Connected Buyer account':'Sign in or choose Buyer demo'};
+    // The sample workspace labels everything "fictional"; these listings are the sellers' published properties.
+    const wording=[['FICTIONAL SAMPLE','PUBLISHED'],['DEMO BUYER • FICTIONAL LISTINGS','PUBLISHED PROPERTIES'],['local / sample','published'],['Sample listings are fictional and their pins are approximate.','Pins are approximate.'],['Sample listings are fictional.','Listings are added by sellers, so verify the details before deciding.']];
+    const relabel=()=>{const walker=document.createTreeWalker(document.getElementById('app'),NodeFilter.SHOW_TEXT);let node;
+      while(node=walker.nextNode()){let text=node.nodeValue,next=text;for(const [from,to] of wording)next=next.split(from).join(to);if(next!==text)node.nodeValue=next}};
+    const currentRender=render;render=function(){currentRender();refreshMode();relabel();send('history',{depth:stack.length})};refreshMode();
     send('ready',{});
   `;
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; font-src data:; img-src data: blob: https://tile.openstreetmap.org; connect-src https:; base-uri 'none'; form-action 'none'"><style>${assets.css}
-    :root{--green:#273749;--ink:#2a333d}html,body{max-width:100%;overflow-x:hidden}body{padding:0!important;background:#f5f6f7!important}
+    :root{--green:#0F1B3D;--ink:#0F1B3D}html,body{max-width:100%;overflow-x:hidden}body{padding:0!important;background:#EEF3FB!important}
     #header,#nav{display:none!important}#app{padding:16px!important;max-width:1100px;margin:auto;padding-bottom:36px!important;min-width:0}
-    #toolsStatus{display:flex;flex-wrap:wrap;gap:8px;justify-content:space-between;padding:16px;background:#dbe2ea;color:#273749;font-size:13px}
-    #toolsMenu{margin:12px 16px;background:white;border:1px solid #dde1e6;border-radius:10px;padding:12px}#toolsMenu summary{cursor:pointer;min-height:28px;font-weight:600;color:#273749}
-    .toolsLinks{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:8px;margin-top:12px}.toolsLinks button{white-space:normal;text-align:left;min-height:44px;background:#f5f6f7;color:#273749;border:1px solid #dde1e6;border-radius:8px;padding:10px;cursor:pointer}
+    #toolsStatus{display:flex;flex-wrap:wrap;gap:8px;justify-content:space-between;padding:16px;background:#dbe2ea;color:#0F1B3D;font-size:13px}
+    #toolsMenu{margin:12px 16px;background:white;border:1px solid #dde1e6;border-radius:10px;padding:12px}#toolsMenu summary{cursor:pointer;min-height:28px;font-weight:600;color:#0F1B3D}
+    .toolsLinks{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:8px;margin-top:12px}.toolsLinks button{white-space:normal;text-align:left;min-height:44px;background:#EEF3FB;color:#0F1B3D;border:1px solid #dde1e6;border-radius:8px;padding:10px;cursor:pointer}
     input,select,textarea{max-width:100%;box-sizing:border-box;font-size:16px!important}button,a{touch-action:manipulation}h1{overflow-wrap:anywhere}.panel{min-width:0}.row{flex-wrap:wrap}#toast{bottom:16px!important}.grid{min-width:0}
     ${webTheme}
     @media(max-width:500px){#app{padding:12px!important}.hero{padding:18px!important}.grid{grid-template-columns:1fr!important}.facts{grid-template-columns:repeat(2,minmax(0,1fr))!important}h1{font-size:28px!important}}
-    .mapcredit{flex-wrap:wrap;gap:4px 8px}.mapretry{min-height:32px;padding:4px 10px;border-radius:6px;background:#273749;color:white}.mapretry[hidden]{display:none}
+    .mapcredit{flex-wrap:wrap;gap:4px 8px}.mapretry{min-height:32px;padding:4px 10px;border-radius:6px;background:#0F1B3D;color:white}.mapretry[hidden]{display:none}
     </style></head><body><header id="header"></header><main id="app"></main><nav id="nav"></nav><div id="toast" role="status"></div><script>${script(bootstrap)}</script><script>${script(assets.locales)}</script><script>${script(assets.script.replace('src="https://tile.openstreetmap.org/', 'data-osm-tile="https://tile.openstreetmap.org/'))}</script><script>${script(adaptation)}</script></body></html>`;
 }

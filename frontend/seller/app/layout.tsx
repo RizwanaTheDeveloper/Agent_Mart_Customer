@@ -1,7 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import "./seller.css";
 
-export const viewport: Viewport = { width: "device-width", initialScale: 1, maximumScale: 1, userScalable: false, viewportFit: "cover", themeColor: "#0f2a43" };
+export const viewport: Viewport = { width: "device-width", initialScale: 1, maximumScale: 1, userScalable: false, viewportFit: "cover", themeColor: "#0B1F5C" };
 
 export const metadata: Metadata = {
   title: "AgentMart · Seller Studio",

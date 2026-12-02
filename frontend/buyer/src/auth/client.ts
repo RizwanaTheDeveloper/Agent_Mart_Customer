@@ -12,12 +12,15 @@ let refreshFlight: Promise<AccountSession | null> | null = null;
 let epoch = 0;
 const web = Platform.OS === 'web';
 
+// Account routes live under /auth; the Encumbrance Certificate routes under /ec. A query string may follow the route.
 function address(path: string) {
+  const [route, query = ''] = path.split('?');
+  const full = route.startsWith('ec/') ? route : `auth/${route}`;
   const configured = process.env.EXPO_PUBLIC_AUTH_API_URL;
-  if (configured) return `${configured.replace(/\/$/, '')}/auth/${path}`;
+  if (configured) return `${configured.replace(/\/$/, '')}/${full}${query ? `?${query}` : ''}`;
   if (!__DEV__) throw new Error('The account service is not configured for this build.');
   const base = new URL(sellerAddress().url);
-  base.port = '4000'; base.pathname = `/api/v1/auth/${path}`; base.search = ''; base.hash = '';
+  base.port = '4000'; base.pathname = `/api/v1/${full}`; base.search = query ? `?${query}` : ''; base.hash = '';
   return base.toString();
 }
 
@@ -66,28 +69,39 @@ async function refresh(): Promise<AccountSession | null> {
   return refreshFlight;
 }
 
-async function authenticated<T>(path: string, method = 'GET'): Promise<T> {
+async function authenticated<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
   if (!current || current.expiresAt <= Date.now() + 5000) await refresh();
   if (!current) throw new AuthError('Sign in to continue.', 401);
-  try { return await request<T>(path, { token: current.accessToken, method }); }
+  try { return await request<T>(path, { token: current.accessToken, method, body }); }
   catch (error) {
     if (!(error instanceof AuthError) || error.status !== 401) throw error;
     const next = await refresh();
     if (!next) throw new AuthError('Your session expired. Sign in again.', 401);
-    return request<T>(path, { token: next.accessToken, method });
+    return request<T>(path, { token: next.accessToken, method, body });
   }
 }
 
 export const authClient = {
   restore: refresh,
-  async signIn(create: boolean, values: { name: string; email: string; password: string; role: AccountUser['role'] }) {
+  async signIn(create: boolean, values: { name: string; email: string; phone?: string; password: string; role: AccountUser['role'] }) {
     const operation = ++epoch;
-    const body = create ? values : { email: values.email, password: values.password, role: values.role };
+    const identifier = values.email.trim(), phone = values.phone?.trim();
+    // The login field takes an email or a mobile number.
+    const body = create ? { name: values.name, email: identifier, ...(phone ? { phone } : {}), password: values.password, role: values.role } : { ...(identifier.includes('@') ? { email: identifier } : { phone: identifier }), password: values.password, role: values.role };
     const session = await request<AccountSession>(create ? 'register' : 'login', { body });
     const saved = await remember(session, operation);
     if (!saved) throw new Error('Account request was replaced. Please try again.');
     return saved;
   },
+  async google(idToken: string, role: AccountUser['role']) {
+    const operation = ++epoch;
+    const session = await request<AccountSession>('google', { body: { idToken, role } });
+    const saved = await remember(session, operation);
+    if (!saved) throw new Error('Account request was replaced. Please try again.');
+    return saved;
+  },
+  // A signed-in call to another account-service route, e.g. 'ec/sro?q=guntur'.
+  api<T>(path: string, method = 'GET', body?: unknown) { return authenticated<T>(path, method, body); },
   async me() {
     const response = await authenticated<{ user: AccountUser }>('me');
     return current ? { ...current, user: response.user } : null;

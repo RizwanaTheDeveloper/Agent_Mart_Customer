@@ -1,3 +1,4 @@
+import { router } from 'expo-router';
 import { useState } from 'react';
 import { Linking, Pressable, StyleSheet, View } from 'react-native';
 import { AppText as Text } from './AppText';
@@ -19,6 +20,7 @@ export default function PropertyFacts({ property: p }: { property: BuyerListing 
       {row('Bedrooms', p.bedrooms)}{row('District', p.district)}{row('Mandal', p.mandal)}{row('Village / locality', p.locality)}{row('CRDA plot code', p.plotCode)}{row('Survey / subdivision', p.survey)}{row('Approval reference', p.approval)}{row('Road width (m)', p.road)}{row('Seller / business name', p.seller)}
       {row('Latitude', p.latitude?.toFixed(6))}{row('Longitude', p.longitude?.toFixed(6))}
       {p.latitude !== undefined && p.longitude !== undefined && <Pressable accessibilityRole="button" accessibilityLabel="Open property location" onPress={() => { void Linking.openURL(`https://www.google.com/maps/search/?api=1&query=${p.latitude},${p.longitude}`).catch(() => setError('Could not open the map.')); }} style={s.toggle}><Text style={s.action}>Open property location</Text></Pressable>}
+      <Pressable accessibilityRole="button" accessibilityLabel="Get the Encumbrance Certificate" onPress={() => router.push('/ec')} style={s.toggle}><Text style={s.action}>Get Encumbrance Certificate (EC)</Text></Pressable>
     </View>
     {propertyDetailGroups.map(group => {
       const open = expanded.includes(group.title);

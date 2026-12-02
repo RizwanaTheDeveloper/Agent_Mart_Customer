@@ -3,7 +3,9 @@ import { useFonts } from 'expo-font';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, Pressable, View } from 'react-native';
+import { ActivityIndicator, AppState, Pressable, View } from 'react-native';
+import { warmServices } from '../warm-up';
+import { installWebStyles } from '../web-styles';
 import { AppText as Text } from '../AppText';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BuyerProvider, useBuyer } from '../state';
@@ -12,6 +14,8 @@ import WorkspaceSwitch from '../WorkspaceSwitch';
 import { AuthProvider } from '../auth/AuthProvider';
 
 function Notice() { const store = useBuyer(); const insets = useSafeAreaInsets(); return store.notice ? <View style={[s.toast, { bottom: 18 + insets.bottom }]} accessibilityLiveRegion="polite"><Text style={s.toastText}>{store.notice}</Text><Pressable accessibilityRole="button" accessibilityLabel="Dismiss notification" onPress={store.dismiss} style={{ padding: 10 }}><Text style={{ color: 'white', fontSize: 20 }}>×</Text></Pressable></View> : null; }
+installWebStyles();
+
 export default function RootLayout() {
   const [fontsLoaded, fontError] = useFonts({
     ...Ionicons.font,
@@ -25,6 +29,12 @@ export default function RootLayout() {
   // so the app opens with system fonts instead of a blank screen (the custom fonts apply once they arrive).
   const [waited, setWaited] = useState(false);
   useEffect(() => { const timer = setTimeout(() => setWaited(true), 5000); return () => clearTimeout(timer); }, []);
+  // Wake the hosted services when the app opens and when it comes back to the front (repeat calls within 4 minutes are skipped).
+  useEffect(() => {
+    warmServices();
+    const subscription = AppState.addEventListener('change', state => { if (state === 'active') warmServices(); });
+    return () => subscription.remove();
+  }, []);
   if (!fontsLoaded && !fontError && !waited) return <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.background }}><ActivityIndicator size="large" color={colors.green} /></View>;
   return <AuthProvider><BuyerProvider><View style={{ flex: 1 }}><StatusBar style="dark" /><WorkspaceSwitch />
     <Stack screenOptions={{ headerStyle: { backgroundColor: colors.background }, headerTintColor: colors.green, headerTitleStyle: { fontFamily: fonts.heading }, contentStyle: { backgroundColor: colors.background } }}>
@@ -32,6 +42,7 @@ export default function RootLayout() {
       <Stack.Screen name="seller" options={{ headerShown: false, title: 'AgentMart Seller' }} />
       <Stack.Screen name="account" options={{ headerShown: false, title: 'AgentMart account' }} />
       <Stack.Screen name="login" options={{ headerShown: false, title: 'AgentMart login' }} />
+      <Stack.Screen name="ec" options={{ headerShown: false, title: 'Encumbrance Certificate' }} />
       <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
     </Stack><Notice /></View></BuyerProvider></AuthProvider>;
 }

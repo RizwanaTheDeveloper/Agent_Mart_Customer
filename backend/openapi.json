@@ -805,6 +805,175 @@
           }
         }
       }
+    },
+    "/landmarks": {
+      "get": {
+        "operationId": "propertyLandmarks",
+        "summary": "Landmarks near a published listing, fetched once from OpenStreetMap and saved for a week",
+        "description": "Public. Only for a published, available listing whose map pin the seller confirmed. The server asks Overpass first and OpenStreetMap map data second, saves the filtered result, and serves the saved copy afterwards. A moved pin or a copy older than seven days is fetched again.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 100
+            }
+          },
+          {
+            "name": "radius",
+            "in": "query",
+            "required": true,
+            "description": "Distance in metres.",
+            "schema": {
+              "type": "integer",
+              "enum": [
+                1000,
+                3000,
+                5000
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "places": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "example": "node/123"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "category": {
+                            "type": "string",
+                            "example": "hospital"
+                          },
+                          "lat": {
+                            "type": "number"
+                          },
+                          "lon": {
+                            "type": "number"
+                          },
+                          "distanceM": {
+                            "type": "number"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "name",
+                          "category",
+                          "lat",
+                          "lon",
+                          "distanceM"
+                        ]
+                      }
+                    },
+                    "source": {
+                      "type": "string"
+                    },
+                    "fetchedAt": {
+                      "type": "string"
+                    },
+                    "cached": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "places",
+                    "source",
+                    "fetchedAt",
+                    "cached"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid listing id or distance.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Listing not found, not published, or without a confirmed location.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The free map data services are not answering.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "A recent search failed; retry after two minutes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {

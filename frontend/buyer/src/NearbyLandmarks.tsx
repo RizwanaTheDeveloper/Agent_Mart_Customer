@@ -4,7 +4,9 @@ import { ActivityIndicator, Linking, Pressable, StyleSheet, View } from 'react-n
 import Svg, { Polygon } from 'react-native-svg';
 import { AppText as Text } from './AppText';
 import type { BuyerListing } from './data/listings';
-import { categoryInfo, distanceText, landmarksAround, plotBoundary, radii, type Place, type Radius } from './nearby';
+import { categoryInfo, distanceText, landmarksAround, streetViewUrl, plotBoundary, radii, type LandmarkServer, type Place, type Radius } from './nearby';
+import NearbyMap from './NearbyMap';
+import { sellerAddress } from './seller/config';
 import { colors, styles as s } from './theme';
 
 // Property boundary drawn from the official plot outline (when the listing has a CRDA plot code).
@@ -24,10 +26,15 @@ function Boundary({ code }: { code: string }) {
   const points = (ring: [number, number][]) => ring.map(([lon, lat]) => `${pad + (lon - minLon) * scale},${pad + (maxLat - lat) * scale}`).join(' ');
   return <View style={st.boundary}>
     <Svg width="100%" height={190} viewBox={`0 0 ${width + pad * 2} ${height + pad * 2}`} accessibilityLabel={`Boundary of plot ${code}`}>
-      {rings.map((ring, index) => <Polygon key={index} points={points(ring)} fill="#1e5aa826" stroke={colors.green} strokeWidth={6} strokeLinejoin="round" />)}
+      {rings.map((ring, index) => <Polygon key={index} points={points(ring)} fill="#0B1F5C26" stroke={colors.green} strokeWidth={6} strokeLinejoin="round" />)}
     </Svg>
     <Text style={s.location}>Official APCRDA outline of plot {code}. Verify exact boundaries with a licensed survey.</Text>
   </View>;
+}
+
+// The server that lists the properties also keeps the saved landmarks for each of them.
+function landmarkServer(propertyId: string): LandmarkServer | undefined {
+  try { const base = process.env.EXPO_PUBLIC_API_URL || sellerAddress().url; return base ? { base, propertyId } : undefined; } catch { return undefined; }
 }
 
 export default function NearbyLandmarks({ property: p }: { property: BuyerListing }) {
@@ -40,35 +47,36 @@ export default function NearbyLandmarks({ property: p }: { property: BuyerListin
     {!located ? <Text style={s.subtitle}>This listing has no confirmed location, so nearby landmarks cannot be shown.</Text> : <>
       <Text style={s.filterLabel}>Show landmarks within</Text>
       <View style={st.row}>{radii.map(value => <Pressable key={value} accessibilityRole="button" accessibilityState={{ selected: radius === value }} onPress={() => setRadius(value)} style={[s.chip, radius === value && s.chipActive]}><Text style={[s.chipText, radius === value && s.chipTextActive]}>{value / 1000} km</Text></Pressable>)}</View>
-      <NearbyResults key={`${p.id}:${p.latitude}:${p.longitude}:${radius}:${attempt}`} latitude={p.latitude!} longitude={p.longitude!} radius={radius} retry={retry} />
+      <NearbyResults key={`${p.id}:${p.latitude}:${p.longitude}:${radius}:${attempt}`} propertyId={p.id} latitude={p.latitude!} longitude={p.longitude!} radius={radius} retry={retry} />
     </>}
   </View>;
 }
 
 // A different location, radius or retry creates a fresh search with initial loading state.
-function NearbyResults({ latitude, longitude, radius, retry }: { latitude: number; longitude: number; radius: Radius; retry: () => void }) {
+function NearbyResults({ propertyId, latitude, longitude, radius, retry }: { propertyId: string; latitude: number; longitude: number; radius: Radius; retry: () => void }) {
   const [places, setPlaces] = useState<Place[] | null>(null), [error, setError] = useState(''), [loading, setLoading] = useState(true);
-  const [category, setCategory] = useState('All');
+  const [category, setCategory] = useState('All'), [selected, setSelected] = useState<string | null>(null), [slow, setSlow] = useState(false);
   useEffect(() => {
-    const controller = new AbortController();
-    landmarksAround(latitude, longitude, radius, controller.signal)
+    const controller = new AbortController(), hint = setTimeout(() => setSlow(true), 6000);
+    landmarksAround(latitude, longitude, radius, controller.signal, landmarkServer(propertyId))
       .then(result => { if (!controller.signal.aborted) setPlaces(result); })
       .catch(error => { if (!controller.signal.aborted) setError((error as Error).message); })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
-    return () => controller.abort();
-  }, [latitude, longitude, radius]);
+    return () => { controller.abort(); clearTimeout(hint); };
+  }, [propertyId, latitude, longitude, radius]);
 
   const groups = new Map<string, number>();
   for (const place of places || []) { const label = categoryInfo(place.category).label; groups.set(label, (groups.get(label) || 0) + 1); }
   const shown = (places || []).filter(place => category === 'All' || categoryInfo(place.category).label === category);
 
   return <>
-      {loading && <View style={st.center}><ActivityIndicator color={colors.green} /><Text style={s.location}>Finding landmarks within {radius / 1000} km…</Text></View>}
+      {loading && <View style={st.center}><ActivityIndicator color={colors.green} /><Text style={[s.location, { flex: 1 }]}>Finding landmarks within {radius / 1000} km…{slow ? ' Still searching: the free map servers are slow right now, so this can take up to 30 seconds.' : ''}</Text></View>}
       {!!error && <View style={st.error}><Text accessibilityRole="alert" style={st.errorText}>{error}</Text><Pressable accessibilityRole="button" onPress={retry} style={[s.chip, { alignSelf: 'flex-start' }]}><Text style={s.chipText}>Try again</Text></Pressable></View>}
       {places && !loading && <>
         <Text style={s.subtitle}>{places.length ? `${places.length} landmark${places.length === 1 ? '' : 's'} within ${radius / 1000} km` : `No mapped landmarks found within ${radius / 1000} km. Try a larger distance.`}</Text>
         {places.length > 0 && <View style={st.row}>{['All', ...groups.keys()].map(label => <Pressable key={label} accessibilityRole="button" accessibilityState={{ selected: category === label }} onPress={() => setCategory(label)} style={[s.chip, category === label && s.chipActive]}><Text style={[s.chipText, category === label && s.chipTextActive]}>{label === 'All' ? `All (${places.length})` : `${label} (${groups.get(label)})`}</Text></Pressable>)}</View>}
-        {shown.slice(0, 150).map(place => <Pressable key={place.id} accessibilityRole="link" accessibilityLabel={`${place.name}, ${distanceText(place.distanceM)}. Open map`} onPress={() => { void Linking.openURL(`https://www.openstreetmap.org/${place.id}`); }} style={st.place}>
+        {shown.length > 0 && <NearbyMap latitude={latitude} longitude={longitude} radius={radius} places={shown} selectedId={selected} onSelect={setSelected} />}
+        {shown.slice(0, 150).map(place => <Pressable key={place.id} accessibilityRole="link" accessibilityLabel={`${place.name}, ${distanceText(place.distanceM)}. Open in Google Maps`} onPress={() => { void Linking.openURL(streetViewUrl(place)); }} style={st.place}>
           <View style={st.icon}><Ionicons name={categoryInfo(place.category).icon as 'school-outline'} size={19} color={colors.green} /></View>
           <View style={{ flex: 1 }}><Text style={st.name}>{place.name}</Text><Text style={s.location}>{categoryInfo(place.category).label.replace(/s$/, '')}</Text></View>
           <Text style={st.distance}>{distanceText(place.distanceM)}</Text>

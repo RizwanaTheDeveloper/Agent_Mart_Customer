@@ -12,7 +12,7 @@ module.exports = {
     },
   },
   icon: './buyer/assets/icon.png',
-  plugins: [['expo-router', { root: './buyer/src/app' }], 'expo-font', 'expo-secure-store'],
+  plugins: [['expo-router', { root: './buyer/src/app' }], 'expo-font', 'expo-secure-store', 'expo-web-browser'],
   android: {
     ...expo.android,
     package: expo.android?.package || 'com.agentmart.app',

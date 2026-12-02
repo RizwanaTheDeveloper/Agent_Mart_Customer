@@ -17,6 +17,17 @@ type Store = Data & {
 };
 const initial = (): Data => ({ saved: [], compared: [], drafts: [] });
 const demoKey = 'agentmart-buyer-expo-v1';
+// Properties saved while signed out are kept on this device, and moved into the account at the next sign-in.
+const guestKey = 'agentmart-buyer-guest-v1';
+const readGuest = (raw: string | null): Data => {
+  const empty = initial();
+  if (!raw) return empty;
+  try {
+    const d = JSON.parse(raw), ids = (value: unknown) => (Array.isArray(value) ? value.filter((id): id is string => typeof id === 'string' && id.length > 0 && id.length <= 100) : []);
+    return { saved: [...new Set(ids(d.saved))].slice(0, 200), compared: [...new Set(ids(d.compared))].slice(0, 3),
+      drafts: Array.isArray(d.drafts) ? d.drafts.filter((x: Draft) => x && typeof x.id === 'string' && typeof x.propertyId === 'string' && typeof x.message === 'string' && typeof x.created === 'string').slice(0, 100) : [] };
+  } catch { return empty; }
+};
 const Context = createContext<Store | null>(null);
 
 export function BuyerProvider({ children }: { children: ReactNode }) {
@@ -26,14 +37,15 @@ export function BuyerProvider({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState(false), [connectionError, setConnectionError] = useState('');
   const [enquiries, setEnquiries] = useState<BuyerEnquiry[]>([]), [hydrated, setHydrated] = useState(false);
   const dataRef = useRef(data), version = useRef(0), generation = useRef(0);
-  const queue = useRef(Promise.resolve()), demoData = useRef<Data>(initial());
+  const queue = useRef(Promise.resolve()), demoData = useRef<Data>(initial()), guestData = useRef<Data>(initial());
   const apply = useCallback((next: Data) => { dataRef.current = next; setData(next); }, []);
   const invalidate = useCallback(() => { generation.current++; }, []);
 
   useEffect(() => {
     let active = true;
-    Promise.all([AsyncStorage.getItem(demoKey), sessionStorage.get()]).then(([raw, savedSession]) => {
+    Promise.all([AsyncStorage.getItem(demoKey), sessionStorage.get(), AsyncStorage.getItem(guestKey).catch(() => null)]).then(([raw, savedSession, guestRaw]) => {
       if (!active) return;
+      guestData.current = readGuest(guestRaw);
       if (raw) {
         try {
           const d = JSON.parse(raw), valid = (id: unknown): id is string => typeof id === 'string' && samples.some(p => p.id === id);
@@ -54,11 +66,22 @@ export function BuyerProvider({ children }: { children: ReactNode }) {
       if (!live) { apply(demoData.current); setReady(true); return; }
       const [properties, state, incoming] = await Promise.all([
         publishedListings(),
-        session ? buyerApi<RemoteState>('state', { token: session.token }) : Promise.resolve({ ...initial(), version: 0 }),
+        session ? buyerApi<RemoteState>('state', { token: session.token }) : Promise.resolve({ ...guestData.current, version: 0 }),
         session ? buyerApi<{ enquiries: BuyerEnquiry[] }>('enquiries', { token: session.token }) : Promise.resolve({ enquiries: [] }),
       ]);
       if (current !== generation.current) return;
-      setCatalogue(properties); apply(state); version.current = state.version; setEnquiries(incoming.enquiries); setReady(true);
+      let account = state;
+      const guest = guestData.current;
+      if (session && (guest.saved.length || guest.compared.length || guest.drafts.length)) {
+        // Signing in: bring over what was saved on this device while signed out.
+        const merged: Data = { saved: [...new Set([...state.saved, ...guest.saved])].slice(0, 200), compared: [...new Set([...state.compared, ...guest.compared])].slice(0, 3), drafts: [...state.drafts, ...guest.drafts.filter(d => !state.drafts.some(x => x.id === d.id))].slice(0, 100) };
+        try {
+          account = await buyerApi<RemoteState>('state', { method: 'PUT', token: session.token, body: { ...merged, version: state.version } });
+          guestData.current = initial(); await AsyncStorage.removeItem(guestKey).catch(() => undefined);
+          if (current !== generation.current) return;
+        } catch { /* Keep the device copy and try again next time. */ }
+      }
+      setCatalogue(properties); apply(account); version.current = account.version; setEnquiries(incoming.enquiries); setReady(true);
     } catch (error) {
       if (current !== generation.current) return;
       setConnectionError((error as Error).message);
@@ -89,6 +112,7 @@ export function BuyerProvider({ children }: { children: ReactNode }) {
         version.current = result.version; apply(result);
       } else {
         if (!live) { await AsyncStorage.setItem(demoKey, JSON.stringify(next)); demoData.current = next; }
+        else { await AsyncStorage.setItem(guestKey, JSON.stringify(next)); guestData.current = next; }
         if (current === generation.current) apply(next);
       }
     });

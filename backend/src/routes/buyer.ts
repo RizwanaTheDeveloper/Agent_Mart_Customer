@@ -1,6 +1,8 @@
 // Request/Response handler shared by the Worker route and the HTTP integration tests.
 // Only the explicit public listing projection below may leave the seller workspace.
 import { propertyDetailLabels } from '../../../frontend/shared/property-fields';
+import { landmarkRadii } from '../../../frontend/shared/landmarks';
+import { fetchLandmarksWithGoogle as fetchLandmarks } from '../lib/landmarks-server';
 type Database = Pick<D1Database, 'prepare' | 'batch'>;
 type User = { id: string; email: string; name: string };
 type UserRow = User & { password_hash: string; salt: string };
@@ -13,6 +15,8 @@ const digest = async (text: string) => hex(await crypto.subtle.digest('SHA-256',
 const random = () => hex(crypto.getRandomValues(new Uint8Array(32)).buffer);
 const fail = (message: string, status = 400): never => { throw Object.assign(new Error(message), { status }); };
 const publicWhere = "kind='property' AND json_extract(payload,'$.published')=1 AND json_extract(payload,'$.status')='Available'";
+// Landmarks around a listing are fetched once and kept for a week. A failed search is not retried for two minutes.
+const landmarkMaxAge = 7 * 86400000, landmarkFailures = new Map<string, number>();
 
 async function passwordHash(password: string, salt: string) {
   const key = await crypto.subtle.importKey('raw', encoder.encode(password), 'PBKDF2', false, ['deriveBits']);
@@ -147,6 +151,30 @@ export function createBuyerHandler(db: Database | undefined, options: { origins?
         if (!Number.isInteger(limitValue) || limitValue < 1 || limitValue > 100 || !Number.isInteger(offset) || offset < 0 || offset > 100000) fail('Invalid pagination.');
         const rows = await database.prepare(`SELECT id,workspace_id,payload FROM seller_records WHERE ${publicWhere} ORDER BY updated DESC,id LIMIT ? OFFSET ?`).bind(limitValue + 1, offset).all<PropertyRow>();
         return json({ listings: rows.results.slice(0, limitValue).map(listing), nextOffset: rows.results.length > limitValue ? offset + limitValue : null });
+      }
+      if (path === 'landmarks' && req.method === 'GET') {
+        // Public, like listings, but only for a published listing with a confirmed pin, so it cannot be used to search arbitrary places.
+        const propertyId = url.searchParams.get('id') || '', radius = Number(url.searchParams.get('radius'));
+        if (!/^[A-Za-z0-9_-]{1,100}$/.test(propertyId) || !(landmarkRadii as readonly number[]).includes(radius)) fail('Choose a listing and a distance of 1000, 3000 or 5000 metres.');
+        const property = await database.prepare(`SELECT id,workspace_id,payload FROM seller_records WHERE id=? AND ${publicWhere}`).bind(propertyId).first<PropertyRow>();
+        if (!property) fail('Property not found.', 404);
+        const p = JSON.parse(property!.payload), lat = Number(p.lat), lon = Number(p.lon);
+        if (p.geoConfirmed !== true || !Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 85 || Math.abs(lon) > 180) fail('This listing has no confirmed location.', 404);
+        const cacheId = `lm_${propertyId}_${radius}`;
+        const stored = await database.prepare("SELECT payload FROM seller_records WHERE id=? AND kind='landmarks'").bind(cacheId).first<{ payload: string }>();
+        if (stored) {
+          const saved = JSON.parse(stored.payload);
+          // A moved pin or an old copy is fetched again.
+          if (saved.lat === lat && saved.lon === lon && now - Date.parse(saved.fetchedAt) < landmarkMaxAge) return json({ places: saved.places, source: saved.source, fetchedAt: saved.fetchedAt, cached: true });
+        }
+        if ((landmarkFailures.get(cacheId) || 0) > now) fail('The free map data services are busy. Try again in a minute.', 503);
+        let result;
+        try { result = await fetchLandmarks(lat, lon, radius); }
+        catch (error) { landmarkFailures.set(cacheId, now + 120000); throw error; }
+        landmarkFailures.delete(cacheId);
+        const fetchedAt = new Date(now).toISOString(), record = { lat, lon, radius, fetchedAt, source: result.source, places: result.places.slice(0, 400) };
+        await database.prepare("INSERT INTO seller_records(id,workspace_id,kind,payload,version,created,updated) VALUES(?,?,'landmarks',?,1,?,?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload,updated=excluded.updated").bind(cacheId, property!.workspace_id, JSON.stringify(record), fetchedAt, fetchedAt).run();
+        return json({ places: record.places, source: record.source, fetchedAt, cached: false });
       }
       const { user, hash } = await session();
       if (path === 'auth/me' && req.method === 'GET') return json({ user });

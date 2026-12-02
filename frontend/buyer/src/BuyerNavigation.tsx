@@ -39,7 +39,7 @@ export default function BuyerNavigation({ children }: PropsWithChildren) {
 
   function navigation(drawer: boolean) {
     return <SafeAreaView edges={drawer ? ['top', 'left', 'bottom'] : ['left', 'bottom']} style={[s.sidebar, drawer && { width: Math.min(300, width - 40) }]}>
-      <View style={s.sidebarHeader}><View><Text style={s.brand}>agentmart</Text><Text style={s.eyebrow}>BUYER STUDIO</Text></View>
+      <View style={s.sidebarHeader}><View><Text style={s.brand}>Agentmart</Text><Text style={s.eyebrow}>BUYER STUDIO</Text></View>
         {drawer && <Pressable accessibilityRole="button" accessibilityLabel="Close buyer navigation" onPress={() => setOpen(false)} style={s.iconButton}><Ionicons name="close-outline" color="white" size={26} /></Pressable>}
       </View>
       <ScrollView showsVerticalScrollIndicator={false} style={s.sidebarScroll} contentContainerStyle={s.sidebarContent}>
@@ -84,7 +84,7 @@ const s = StyleSheet.create({
   sidebarScroll: { ...({ scrollbarWidth: 'none' } as object) },
   section: { color: '#a8b2be', fontSize: 10, fontWeight: '600', letterSpacing: 1.5, padding: 12, marginTop: 16, marginBottom: 6 },
   item: { minHeight: 50, flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12, paddingHorizontal: 14, borderRadius: 10, borderLeftWidth: 3, borderLeftColor: 'transparent' },
-  selected: { backgroundColor: '#2f3e4f', borderLeftColor: colors.peach },
+  selected: { backgroundColor: '#16307F', borderLeftColor: colors.peach },
   pressed: { opacity: 0.75 },
   itemText: { color: '#d5dae0', fontSize: 15, flex: 1 },
   selectedText: { color: 'white', fontWeight: '600' },
@@ -97,5 +97,5 @@ const s = StyleSheet.create({
   menuText: { color: colors.green, fontSize: 14, fontWeight: '600' },
   current: { color: colors.muted, fontSize: 14, flexShrink: 1 },
   iconButton: { minHeight: 44, minWidth: 44, alignItems: 'center', justifyContent: 'center' },
-  overlay: { flex: 1, backgroundColor: '#0c1723b3', flexDirection: 'row' },
+  overlay: { flex: 1, backgroundColor: '#06143Fb3', flexDirection: 'row' },
 });

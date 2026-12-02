@@ -13,8 +13,25 @@ async function withProviders(run) {
   const server = http.createServer((request, response) => {
     requests.push(request.url); active++; peak = Math.max(peak, active); started();
     const currentMode = mode;
+    // 'hang-first': the first Overpass server accepts the request but never answers, like a stalled public server.
+    if (currentMode === 'hang-first' && request.url.startsWith('/overpass-api.de/')) return;
     setTimeout(() => {
       response.setHeader('Content-Type', 'application/json');
+      if (request.url.startsWith('/agentmart-seller.onrender.com/')) {
+        // The AgentMart server that keeps saved landmarks. The unnamed pharmacy and the two malformed entries check that the app tidies the answer.
+        if (currentMode === 'server-ok') response.end(JSON.stringify({ places: [
+          { id: 'node/1', name: 'Server school', category: 'school', lat: 16.52, lon: 80.52, distanceM: 120 },
+          { id: 'node/2', name: '', category: 'pharmacy', lat: 16.521, lon: 80.521, distanceM: 300 },
+          { id: 'node/4', name: '', category: 'library', lat: 16.522, lon: 80.522, distanceM: 400 },
+          { id: 'node/6', name: '', category: 'university', lat: 16.523, lon: 80.523, distanceM: 500 },
+          { id: 'node/7', name: '', category: 'place_of_worship', lat: 16.524, lon: 80.524, distanceM: 600 },
+          { id: 'node/8', name: '', category: 'bus_stop', lat: 16.525, lon: 80.525, distanceM: 700 },
+          { id: 5, name: 'Bad id', category: 'school', lat: 16.5, lon: 80.5, distanceM: 10 },
+          { id: 'node/3', name: 'No distance', category: 'school', lat: 16.5, lon: 80.5 },
+        ] }));
+        else { response.statusCode = currentMode === 'server-502' ? 502 : 404; response.end(JSON.stringify({ error: currentMode === 'server-502' ? 'The free map data services are not answering right now. Try again in a minute.' : 'Endpoint not found.' })); }
+        active--; return;
+      }
       const fail = currentMode === 'failure' || currentMode === 'fallback' && request.url.startsWith('/overpass-api.de/');
       response.statusCode = fail ? 503 : 200;
       if (fail) response.end(JSON.stringify({ error: 'Service unavailable' }));
@@ -27,7 +44,7 @@ async function withProviders(run) {
   const origin = `http://127.0.0.1:${server.address().port}`;
   global.fetch = (input, options) => {
     const url = new URL(String(input));
-    if (!/overpass|photon|gis\.apcrda/.test(url.hostname) && url.hostname !== 'maps.mail.ru') throw Error('Unexpected test dependency: ' + url.hostname);
+    if (!/overpass|photon|gis\.apcrda|agentmart-seller/.test(url.hostname) && url.hostname !== 'maps.mail.ru') throw Error('Unexpected test dependency: ' + url.hostname);
     return originalFetch(`${origin}/${url.hostname}${url.pathname}${url.search}`, options);
   };
   try {
@@ -35,6 +52,7 @@ async function withProviders(run) {
     let source = fs.readFileSync(path.join(base, 'nearby.ts'), 'utf8');
     source = source.replace("'./master-plan/api'", JSON.stringify(pathToFileURL(path.join(base, 'master-plan/api.ts')).href));
     source = source.replace("'./request-cache'", JSON.stringify(pathToFileURL(path.join(base, 'request-cache.ts')).href));
+    source = source.replace("'../../shared/landmarks'", JSON.stringify(pathToFileURL(path.resolve(base, '../../shared/landmarks.ts')).href));
     const code = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } }).outputText + `\n// Instance ${Math.random()}`;
     const client = await import('data:text/javascript;base64,' + Buffer.from(code).toString('base64'));
     await run({ client, requests, firstRequest, setMode: value => { mode = value; }, peak: () => peak });
@@ -56,6 +74,53 @@ test('a failed Overpass server falls back without parallel duplicate searches', 
     setMode('fallback'); const result = await client.landmarksAround(16.52, 80.52, 1000);
     assert.equal(result.length, 1); assert.equal(requests.length, 2); assert.equal(peak(), 1);
     assert.ok(requests[1].startsWith('/overpass.kumi.systems/'));
+  });
+});
+
+const saved = { base: 'https://agentmart-seller.onrender.com', propertyId: 'property-one' };
+
+test('landmarks come from the AgentMart server first: one small request, tidied, with no call to the public servers', async () => {
+  await withProviders(async ({ client, requests, setMode }) => {
+    setMode('server-ok');
+    const places = await client.landmarksAround(16.52, 80.52, 3000, undefined, saved);
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0], '/agentmart-seller.onrender.com/api/buyer/landmarks?id=property-one&radius=3000');
+    assert.deepEqual(places.map(p => p.name), ['Server school', 'Unnamed pharmacy', 'Unnamed library', 'Unnamed university', 'Unnamed place of worship', 'Unnamed bus stop'], 'unnamed places are labelled in correct English; malformed entries are dropped');
+    assert.deepEqual(places.map(p => p.category), ['school', 'pharmacy', 'library', 'university', 'place_of_worship', 'bus_stop']);
+  });
+});
+
+test('when the AgentMart server says its map sources are down, the public servers are not tried again', async () => {
+  await withProviders(async ({ client, requests, setMode }) => {
+    setMode('server-502');
+    await assert.rejects(client.landmarksAround(16.52, 80.52, 1000, undefined, saved), /not answering right now/);
+    assert.equal(requests.length, 1, 'no second search that would only make the person wait longer');
+  });
+});
+
+test('when the AgentMart server does not have the endpoint yet, the public servers are used as before', async () => {
+  await withProviders(async ({ client, requests, setMode }) => {
+    setMode('server-404');
+    const places = await client.landmarksAround(16.52, 80.52, 1000, undefined, saved);
+    assert.equal(places[0].name, 'Test school');
+    assert.ok(requests[0].startsWith('/agentmart-seller.onrender.com/') && requests[1].startsWith('/overpass-api.de/'));
+  });
+});
+
+test('the app and the server agree on the kinds of place that have their own heading', async () => {
+  await withProviders(async ({ client }) => {
+    const shared = await import('../shared/landmarks.ts');
+    assert.deepEqual(Object.keys(client.categories).sort(), [...shared.landmarkCategoryKeys].sort());
+  });
+});
+
+test('a server that never answers is abandoned after about 15 seconds, not 20', { timeout: 40000 }, async () => {
+  await withProviders(async ({ client, requests, setMode }) => {
+    setMode('hang-first');
+    const started = Date.now(), result = await client.landmarksAround(16.52, 80.52, 1000), seconds = (Date.now() - started) / 1000;
+    assert.equal(result.length, 1);
+    assert.ok(seconds >= 14.5 && seconds < 18, `waited ${seconds.toFixed(1)} s for the stalled server`);
+    assert.ok(requests[0].startsWith('/overpass-api.de/') && requests[1].startsWith('/overpass.kumi.systems/'));
   });
 });
 
