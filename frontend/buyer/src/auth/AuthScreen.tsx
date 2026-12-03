@@ -1,7 +1,7 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
-import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import { Image, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { AppText as Text } from '../AppText';
 import { colors } from '../theme';
@@ -48,6 +48,7 @@ export default function AuthScreen() {
   const user = auth.session?.user;
   return <SafeAreaView edges={['top', 'left', 'right', 'bottom']} style={s.screen}><KeyboardAvoidingView style={s.screen} behavior={Platform.OS === 'ios' ? 'padding' : undefined}><ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={s.content}>
     <View style={s.card}>
+      <Image source={require('../../assets/icon.png')} accessibilityLabel="AgentMart logo" style={s.logo} />
       <Text style={s.brand}>AgentMart</Text>
       <Text accessibilityRole="header" style={s.title}>{user ? 'You are signed in' : create ? 'Create account' : 'Welcome back'}</Text>
       {user ? <>
@@ -57,8 +58,6 @@ export default function AuthScreen() {
       </> : <>
         <Text style={s.subtitle}>{auth.restoring ? 'Checking your session…' : create ? 'Use a password of at least 12 characters.' : 'Sign in to your AgentMart workspace.'}</Text>
         <View style={s.segment}>{(['BUYER', 'SELLER'] as const).map(item => <Pressable key={item} accessibilityRole="button" accessibilityState={{ selected: role === item }} onPress={() => switchRole(item)} style={[s.segmentItem, role === item && s.segmentActive]}><Text style={[s.segmentText, role === item && s.segmentTextActive]}>{item === 'BUYER' ? 'Buyer' : 'Seller'}</Text></Pressable>)}</View>
-        <GoogleButton role={role} disabled={busy || auth.restoring} onError={setError} onDone={user => { setError(''); openWorkspace(user.role); }} />
-        <View style={s.dividerRow}><View style={s.line} /><Text style={s.dividerText}>or use email or mobile</Text><View style={s.line} /></View>
         {create && <TextInput accessibilityLabel="Your name" placeholder="Your name" placeholderTextColor="#6B7691" value={name} onChangeText={setName} autoComplete="name" maxLength={100} editable={!busy} style={s.field} />}
         <TextInput accessibilityLabel={create ? 'Email' : 'Email or mobile number'} placeholder={create ? 'Email' : 'Email or mobile number'} placeholderTextColor="#6B7691" value={email} onChangeText={setEmail} autoComplete={create ? 'email' : 'username'} autoCapitalize="none" autoCorrect={false} keyboardType={create ? 'email-address' : 'default'} maxLength={254} editable={!busy} style={s.field} />
         {create && <TextInput accessibilityLabel="Mobile number (optional)" placeholder="Mobile number (optional)" placeholderTextColor="#6B7691" value={phone} onChangeText={setPhone} autoComplete="tel" keyboardType="phone-pad" maxLength={20} editable={!busy} style={s.field} />}
@@ -69,6 +68,7 @@ export default function AuthScreen() {
         {create && <TextInput accessibilityLabel="Confirm password" placeholder="Confirm password" placeholderTextColor="#6B7691" value={confirm} onChangeText={setConfirm} autoComplete="new-password" autoCapitalize="none" autoCorrect={false} secureTextEntry={!show} maxLength={128} editable={!busy} style={s.field} />}
         {!!(error || auth.connectionError) && <Text accessibilityRole="alert" style={s.error}>{error || auth.connectionError}</Text>}
         <Pressable accessibilityRole="button" accessibilityState={{ disabled }} disabled={disabled} onPress={() => void submit()} style={[s.primary, disabled && s.disabled]}><Text style={s.primaryText}>{busy ? 'Please wait…' : create ? 'Create account' : 'Sign In'}</Text></Pressable>
+        <GoogleButton role={role} disabled={busy || auth.restoring} onError={setError} onDone={user => { setError(''); openWorkspace(user.role); }} />
         <View style={s.dividerRow}><View style={s.line} /><Text style={s.dividerText}>{create ? 'Already registered?' : 'New to AgentMart?'}</Text><View style={s.line} /></View>
         <Pressable accessibilityRole="button" disabled={busy} onPress={switchMode} style={s.outline}><Text style={s.outlineText}>{create ? 'Sign in instead' : 'Create an account'}</Text></Pressable>
       </>}
@@ -81,6 +81,7 @@ const s = StyleSheet.create({
   screen: { flex: 1, backgroundColor: '#EAF0FB' },
   content: { flexGrow: 1, padding: 18, justifyContent: 'center', alignItems: 'center', gap: 18 },
   card: { width: '100%', maxWidth: 460, padding: 26, gap: 16, alignItems: 'stretch', borderWidth: 1, borderColor: '#E3E9F5', borderRadius: 28, backgroundColor: 'white' },
+  logo: { alignSelf: 'center', width: 56, height: 56, borderRadius: 12 },
   brand: { alignSelf: 'center', color: colors.ink, fontSize: 28, fontWeight: '800', letterSpacing: -0.8 },
   title: { textAlign: 'center', color: colors.ink, fontSize: 32, fontWeight: '800', letterSpacing: -1, marginTop: -10 },
   subtitle: { textAlign: 'center', color: colors.muted, fontSize: 15, lineHeight: 22, marginBottom: 6 },
